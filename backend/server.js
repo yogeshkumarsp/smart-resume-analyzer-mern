@@ -24,12 +24,29 @@ const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
 app.use(express.json({ limit: '1mb' }));
+
+// Allowed frontend domains
+const allowedOrigins = [
+    process.env.FRONTEND_URL,
+    'https://frontend-gilt-two-97.vercel.app',
+    'https://smart-resumeiq.vercel.app',
+    'http://localhost:5173'
+].filter(Boolean);
+
+// CORS Configuration
 app.use(
     cors({
-        origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+        origin: (origin, callback) => {
+            if (!origin || allowedOrigins.includes(origin)) {
+                return callback(null, true);
+            }
+
+            return callback(new Error('Not allowed by CORS'));
+        },
         credentials: true
     })
 );
+
 app.use('/api', generalApiLimiter);
 
 // Authentication routes
@@ -75,6 +92,7 @@ const gracefulShutdown = (signal) => {
         console.error('Graceful shutdown timed out; forcing exit.');
         process.exit(1);
     }, 10000);
+
     forceExitTimer.unref();
 
     const closeDatabase = async () => {
@@ -83,6 +101,7 @@ const gracefulShutdown = (signal) => {
                 await mongoose.connection.close(false);
                 console.log('MongoDB connection closed.');
             }
+
             process.exit(0);
         } catch (err) {
             console.error('Error closing MongoDB connection:', err.message);
@@ -97,6 +116,7 @@ const gracefulShutdown = (signal) => {
             } else {
                 console.log('HTTP server closed.');
             }
+
             closeDatabase();
         });
     } else {
@@ -109,13 +129,18 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 // Start server after connecting to MongoDB
 const startServer = async () => {
-    await connectDB();
+    try {
+        await connectDB();
 
-    const PORT = process.env.PORT || 5000;
+        const PORT = process.env.PORT || 5000;
 
-    server = app.listen(PORT, () => {
-        console.log(`Server running on port ${PORT}`);
-    });
+        server = app.listen(PORT, () => {
+            console.log(`Server running on port ${PORT}`);
+        });
+    } catch (error) {
+        console.error('Failed to start server:', error.message);
+        process.exit(1);
+    }
 };
 
 startServer();
