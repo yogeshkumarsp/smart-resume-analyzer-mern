@@ -136,6 +136,42 @@ const sanitizeStringArray = (arr, limit) =>
         : [];
 
 /**
+ * Safely normalizes accidental HTML line-break artifacts (e.g. <br>) into Markdown
+ * newlines without altering fenced code blocks, inline code, or Markdown table rows.
+ */
+const normalizeAssistantMarkdown = (text) => {
+    const raw = String(text || '').replace(/\r\n/g, '\n');
+    if (!raw.trim()) return '';
+
+    // Preserve fenced code blocks and inline code spans untouched
+    const segments = raw.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+
+    const normalized = segments
+        .map((segment, idx) => {
+            if (idx % 2 === 1) {
+                return segment;
+            }
+
+            return segment
+                .split('\n')
+                .map((line) => {
+                    if (/^\s*\|/.test(line)) {
+                        // Inside Markdown table rows, replace <br> with ", " to keep row structure valid
+                        return line.replace(/\s*<br\s*\/?>\s*/gi, ', ');
+                    }
+                    // In prose, convert <br> to newline
+                    return line.replace(/[ \t]*<br\s*\/?>[ \t]*/gi, '\n');
+                })
+                .join('\n')
+                .replace(/\n{3,}/g, '\n\n');
+        })
+        .join('')
+        .trim();
+
+    return normalized;
+};
+
+/**
  * Analyzes resume text for ATS compatibility, strengths, weaknesses, missing skills,
  * and prioritized improvement suggestions.
  */
@@ -282,16 +318,30 @@ const chatWithResumeAI = async (resumeText, chatHistory, userMessage) => {
     const completion = await callGroqSafely(() =>
         groq.chat.completions.create({
             model: DEFAULT_MODEL,
-            temperature: 0.4,
-            max_tokens: 1000,
+            temperature: 0.3,
+            max_tokens: 1500,
             messages: [
                 {
                     role: 'system',
                     content:
                         `${PROMPT_INJECTION_GUARD}\n\n` +
-                        'You are an expert AI Career & Resume Assistant inside Smart Resume Analyzer. ' +
-                        'Give concise, practical, specific advice grounded in the candidate resume below. ' +
-                        'Use clear bullet points and rewritten examples when helpful.\n\n' +
+                        'You are an expert AI Career & Resume Assistant inside Smart Resume Analyzer.\n\n' +
+                        'RESPONSE FORMATTING RULES:\n' +
+                        '- Always produce clean, valid GitHub-Flavored Markdown.\n' +
+                        '- NEVER output raw HTML tags such as <br>, <p>, <div>, or <ul>.\n' +
+                        '- Never output Markdown syntax as escaped plain text.\n' +
+                        '- Use clear headings (## or ###) and concise bullet points for recommendations.\n' +
+                        '- Use Markdown tables only when they genuinely improve readability, and keep each table row on a single line without <br> tags.\n' +
+                        '- Use simple, professional English and avoid unnecessarily long responses.\n\n' +
+                        'RESUME ACCURACY & GROUNDING RULES:\n' +
+                        '- Treat <UNTRUSTED_RESUME> as the sole source of truth.\n' +
+                        '- NEVER invent companies, employers, job titles, education, certifications, projects, dates, skills, achievements, or numerical metrics.\n' +
+                        '- NEVER claim the user worked for a company or achieved a metric unless explicitly stated in the resume.\n' +
+                        '- If requested information is missing from the resume, explicitly state that it is not provided.\n' +
+                        '- Clearly distinguish your suggestions from facts already present in the resume.\n' +
+                        '- If you provide example bullet wording, label it clearly as an example to verify and customize before using.\n' +
+                        '- When rewriting bullets, preserve the original facts and meaning; never claim a change has already been saved to their resume.\n' +
+                        '- If asked for interview questions, base them strictly on actual skills and projects in the resume.\n\n' +
                         `<UNTRUSTED_RESUME>\n${safeResume}\n</UNTRUSTED_RESUME>`
                 },
                 ...recentMessages,
@@ -303,7 +353,8 @@ const chatWithResumeAI = async (resumeText, chatHistory, userMessage) => {
         })
     );
 
-    const reply = completion.choices[0]?.message?.content?.trim();
+    const rawReply = completion.choices[0]?.message?.content;
+    const reply = normalizeAssistantMarkdown(rawReply);
     if (!reply) {
         const err = new Error('AI returned an empty response. Please try again.');
         err.statusCode = 502;
@@ -315,5 +366,6 @@ const chatWithResumeAI = async (resumeText, chatHistory, userMessage) => {
 module.exports = {
     analyzeResumeWithAI,
     matchJobWithAI,
-    chatWithResumeAI
+    chatWithResumeAI,
+    normalizeAssistantMarkdown
 };

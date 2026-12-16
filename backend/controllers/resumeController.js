@@ -245,10 +245,16 @@ const chatWithAssistant = async (req, res, next) => {
             });
         }
 
+        const trimmedMessage = message.trim();
+        if (trimmedMessage.length > 2000) {
+            return res.status(400).json({
+                message: 'Message must be 2000 characters or fewer'
+            });
+        }
+
         const resume = await findOwnedResume(req.params.id, req.user.id, res);
         if (!resume) return;
 
-        const trimmedMessage = message.trim();
         const reply = await chatWithResumeAI(
             resume.extractedText,
             resume.chatHistory,

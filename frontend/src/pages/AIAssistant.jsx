@@ -1,8 +1,9 @@
 import { useEffect, useState, useRef } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import { Bot, Send, User, Sparkles, AlertCircle } from 'lucide-react';
+import { Bot, Send, User, Sparkles, AlertCircle, Loader2 } from 'lucide-react';
 import api from '../api/axios';
 import Layout from '../components/Layout';
+import ChatMessageMarkdown from '../components/ChatMessageMarkdown';
 
 const QUICK_PROMPTS = [
     'Rewrite my summary to sound more impactful for senior roles.',
@@ -60,12 +61,16 @@ const AIAssistant = () => {
     }, [messages, sending]);
 
     const sendMessage = async (text) => {
+        if (sending) return;
         const trimmed = (text ?? input).trim();
         if (!trimmed || !selectedResumeId) return;
 
+        const previousInput = input;
+        const optimisticId = `temp-${crypto.randomUUID()}`;
+        const optimisticUserMsg = { _id: optimisticId, role: 'user', content: trimmed };
+
         setError('');
         setInput('');
-        const optimisticUserMsg = { role: 'user', content: trimmed };
         setMessages((prev) => [...prev, optimisticUserMsg]);
         setSending(true);
 
@@ -75,7 +80,9 @@ const AIAssistant = () => {
             });
             setMessages(data.chatHistory || []);
         } catch (err) {
-            setError(err.response?.data?.message || 'Failed to get AI response');
+            setMessages((prev) => prev.filter((m) => m._id !== optimisticId));
+            setInput(previousInput || trimmed);
+            setError(err.response?.data?.message || 'Failed to get AI response. Please try again.');
         } finally {
             setSending(false);
         }
@@ -114,14 +121,19 @@ const AIAssistant = () => {
                 <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-[calc(100vh-11rem)] min-h-[500px]">
                     {/* Top Context Selector */}
                     <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                        <label
+                            htmlFor="assistant-resume-select"
+                            className="flex items-center gap-2 text-sm font-semibold text-slate-700"
+                        >
                             <Bot className="h-5 w-5 text-emerald-600" />
                             <span>Resume Context:</span>
-                        </div>
+                        </label>
                         <select
+                            id="assistant-resume-select"
+                            disabled={sending}
                             value={selectedResumeId}
                             onChange={(e) => setSelectedResumeId(e.target.value)}
-                            className="px-3 py-1.5 rounded-xl border border-slate-200 text-sm text-slate-900 bg-white focus:outline-none focus:border-emerald-500 max-w-xs"
+                            className="px-3 py-1.5 rounded-xl border border-slate-200 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 disabled:opacity-60 max-w-xs"
                         >
                             {resumes.map((r) => (
                                 <option key={r._id} value={r._id}>
@@ -148,8 +160,10 @@ const AIAssistant = () => {
                                     {QUICK_PROMPTS.map((prompt, idx) => (
                                         <button
                                             key={idx}
+                                            type="button"
+                                            disabled={sending}
                                             onClick={() => sendMessage(prompt)}
-                                            className="p-3 rounded-xl border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 text-left text-xs font-medium text-slate-700 transition-colors cursor-pointer"
+                                            className="p-3 rounded-xl border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 disabled:opacity-50 text-left text-xs font-medium text-slate-700 transition-colors cursor-pointer"
                                         >
                                             {prompt}
                                         </button>
@@ -161,7 +175,7 @@ const AIAssistant = () => {
                                 const isUser = msg.role === 'user';
                                 return (
                                     <div
-                                        key={idx}
+                                        key={msg._id || idx}
                                         className={`flex items-start gap-3 ${
                                             isUser ? 'justify-end' : 'justify-start'
                                         }`}
@@ -172,13 +186,17 @@ const AIAssistant = () => {
                                             </div>
                                         )}
                                         <div
-                                            className={`max-w-[80%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap leading-relaxed ${
+                                            className={`max-w-[85%] sm:max-w-[80%] min-w-0 rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                                                 isUser
-                                                    ? 'bg-emerald-600 text-white'
-                                                    : 'bg-slate-100 text-slate-800'
+                                                    ? 'bg-emerald-600 text-white whitespace-pre-wrap break-words'
+                                                    : 'bg-slate-100 text-slate-800 overflow-hidden'
                                             }`}
                                         >
-                                            {msg.content}
+                                            {isUser ? (
+                                                msg.content
+                                            ) : (
+                                                <ChatMessageMarkdown content={msg.content} />
+                                            )}
                                         </div>
                                         {isUser && (
                                             <div className="h-8 w-8 rounded-xl bg-slate-200 text-slate-700 flex items-center justify-center shrink-0">
@@ -194,8 +212,9 @@ const AIAssistant = () => {
                                 <div className="h-8 w-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
                                     <Bot className="h-4 w-4" />
                                 </div>
-                                <div className="rounded-2xl px-4 py-3 bg-slate-100 text-slate-500 text-sm">
-                                    Thinking...
+                                <div className="rounded-2xl px-4 py-3 bg-slate-100 text-slate-500 text-sm inline-flex items-center gap-2">
+                                    <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
+                                    <span>Analyzing resume &amp; crafting response...</span>
                                 </div>
                             </div>
                         )}
@@ -212,6 +231,7 @@ const AIAssistant = () => {
                     >
                         <input
                             type="text"
+                            maxLength={2000}
                             value={input}
                             onChange={(e) => setInput(e.target.value)}
                             placeholder="Ask for bullet rewrites, ATS tips, or interview prep..."
@@ -220,10 +240,14 @@ const AIAssistant = () => {
                         <button
                             type="submit"
                             disabled={sending || !input.trim()}
-                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 transition-colors cursor-pointer"
                         >
-                            <Send className="h-4 w-4" />
-                            <span className="hidden sm:inline">Send</span>
+                            {sending ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                                <Send className="h-4 w-4" />
+                            )}
+                            <span className="hidden sm:inline">{sending ? 'Sending...' : 'Send'}</span>
                         </button>
                     </form>
                 </div>
